@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
-		<VersionPrefix>1.0.2</VersionPrefix>
+		<VersionPrefix>1.0.3</VersionPrefix>
 		<Authors>LFDCC</Authors>
 		<TargetFrameworks>net6.0;net8.0</TargetFrameworks>
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
@@ -17,8 +17,8 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-	  <PackageReference Include="TouchSocket" Version="4.2.18" />
-	  <PackageReference Include="TouchSocket.SerialPorts" Version="4.2.18" />
+	  <PackageReference Include="TouchSocket" Version="4.3.2" />
+	  <PackageReference Include="TouchSocket.SerialPorts" Version="4.3.2" />
 	</ItemGroup>
 
 	<ItemGroup>
