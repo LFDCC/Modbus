@@ -36,7 +36,8 @@ public class ModbusTcpMaster : TcpClientBase, IModbusTcpMaster
     public ModbusFunctionHandlerRegistry FunctionHandlerRegistry { get; } = ModbusFunctionHandlerRegistry.Default;
 
     /// <summary>
-    /// 当接收到响应后触发（无论响应成功与否）。事件参数携带本次请求与响应的完整帧字节（含MBAP头）。请求超时或取消时不触发
+    /// 当接收到响应后触发（无论响应成功与否），请求与响应报文配对后延迟至请求完成时一次性交付（与RequestMemory/ResponseMemory属性同视角）。事件参数携带本次请求与响应的完整帧字节（含MBAP头），为独立副本。请求超时或取消时不触发
+    /// <para>若需实时拦截请求/响应报文（发送与接收时即刻回调，需自行配对），请使用TouchSocket插件（如AddTcpSendingPlugin/AddTcpReceivedPlugin）</para>
     /// </summary>
     public event EventHandler<RawMessageEventArgs> RawMessageReceived;
 
@@ -69,7 +70,6 @@ public class ModbusTcpMaster : TcpClientBase, IModbusTcpMaster
                 {
                     userRequest.RequestMemory = byteBlock.Memory.ToArray();
                 }
-
                 await this.ProtectedSendAsync(byteBlock.Memory, cancellationToken).ConfigureDefaultAwait();
             }
             finally

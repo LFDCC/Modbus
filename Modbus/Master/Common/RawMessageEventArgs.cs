@@ -13,7 +13,8 @@
 namespace Modbus;
 
 /// <summary>
-/// 原始报文事件参数。携带一次请求-响应交互的完整帧字节（TCP含MBAP头，RTU含CRC校验）
+/// 原始报文事件参数。携带一次请求-响应交互的完整帧字节（TCP含MBAP头，RTU含CRC校验）。
+/// 请求与响应已配对，在请求完成时一并交付；为独立副本，事件回调结束后可安全保留
 /// </summary>
 public sealed class RawMessageEventArgs : EventArgs
 {

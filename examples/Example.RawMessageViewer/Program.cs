@@ -77,8 +77,24 @@ namespace Example.RawMessageViewer
             await master.SetupAsync(config =>
             {
                 config.SetRemoteIPHost(new IPHost($"127.0.0.1:{ServerPort}"));
-                // 方式3：TouchSocket 插件（网络层原始字节，协议无关，可作通用抓包/日志）
-                config.ConfigurePlugins(a => { a.Add<TcpRawTracePlugin>(); });
+                // 方式3：TouchSocket 插件（网络层原始字节，协议无关）。发送/接收时实时回调，可即时获取报文，但请求与响应分属两个回调，需自行配对（如按TransactionId）
+                config.ConfigurePlugins(a =>
+                {
+                    a.Add<TcpRawTracePlugin>();
+                    a.AddTcpSendingPlugin((client, e) =>
+                    {
+                        Console.WriteLine($"[插件 AddTcpSendingPlugin  ] TX: {e.Memory.Span.ToHexString(" ")}");
+                        return e.InvokeNext();
+                    });
+                    a.AddTcpReceivedPlugin((client, e) =>
+                    {
+                        if (e.RequestInfo is IModbusResponse response)
+                        {
+                            Console.WriteLine($"[插件 AddTcpReceivedPlugin ] RX: {response.ResponseMemory.Span.ToHexString(" ")}");
+                        }
+                        return e.InvokeNext();
+                    });
+                });
             }).ConfigureAwait(false);
             await master.ConnectAsync(CancellationToken.None).ConfigureAwait(false);
             Console.WriteLine("[主站] 已连接（事件与插件已同时挂载）");
@@ -159,7 +175,7 @@ namespace Example.RawMessageViewer
         public Task OnTcpSending(ITcpSession client, SendingEventArgs e)
         {
             Console.WriteLine($"[插件 OnTcpSending  ] TX: {e.Memory.Span.ToHexString(" ")}");
-            return Task.CompletedTask;
+            return e.InvokeNext();
         }
 
         public Task OnTcpReceived(ITcpSession client, ReceivedDataEventArgs e)
@@ -168,7 +184,7 @@ namespace Example.RawMessageViewer
             {
                 Console.WriteLine($"[插件 OnTcpReceived ] RX: {response.ResponseMemory.Span.ToHexString(" ")}");
             }
-            return Task.CompletedTask;
+            return e.InvokeNext();
         }
     }
 }
