@@ -32,6 +32,16 @@ public class ModbusRtuMaster : SerialPortClientBase, IModbusRtuMaster
     /// </summary>
     public ModbusFunctionHandlerRegistry FunctionHandlerRegistry { get; } = ModbusFunctionHandlerRegistry.Default;
 
+    /// <summary>
+    /// 当接收到响应后触发（无论响应成功与否）。事件参数携带本次请求与响应的完整帧字节（含CRC校验）。请求超时或取消时不触发
+    /// </summary>
+    public event EventHandler<RawMessageEventArgs> RawMessageReceived;
+
+    private void RaiseRawMessageReceived(ReadOnlyMemory<byte> requestMemory, ReadOnlyMemory<byte> responseMemory)
+    {
+        this.RawMessageReceived?.Invoke(this, new RawMessageEventArgs(requestMemory, responseMemory));
+    }
+
     /// <inheritdoc/>
     public Task ConnectAsync(CancellationToken cancellationToken)
     {
@@ -47,10 +57,16 @@ public class ModbusRtuMaster : SerialPortClientBase, IModbusRtuMaster
         {
             this.m_modbusRequest = request;
             var modbusRequest = new ModbusRtuRequest(request, this.FunctionHandlerRegistry);
+            var userRequest = request as ModbusRequest;
             var byteBlock = new ValueByteBlock(modbusRequest.MaxLength);
             try
             {
                 modbusRequest.Build(ref byteBlock);
+                if (userRequest != null)
+                {
+                    userRequest.RequestMemory = byteBlock.Memory.ToArray();
+                }
+
                 await this.ProtectedSendAsync(byteBlock.Memory, cancellationToken).ConfigureDefaultAwait();
             }
             finally
@@ -61,9 +77,9 @@ public class ModbusRtuMaster : SerialPortClientBase, IModbusRtuMaster
             this.m_waitDataAsync = new TaskCompletionSource<ModbusRtuResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
             var response = await this.m_waitDataAsync.Task.WithCancellation(cancellationToken).ConfigureDefaultAwait();
 
-            TouchSocketModbusThrowHelper.ThrowIfNotSuccess(response.ErrorCode);
-
             response.Request = request;
+            this.RaiseRawMessageReceived(request.RequestMemory, response.ResponseMemory);
+            TouchSocketModbusThrowHelper.ThrowIfNotSuccess(response.ErrorCode);
             return response;
         }
         finally
@@ -74,10 +90,10 @@ public class ModbusRtuMaster : SerialPortClientBase, IModbusRtuMaster
     }
 
     /// <inheritdoc/>
-    protected override async Task OnSerialConnecting(ConnectingEventArgs e)
+    protected override Task OnSerialConnecting(ConnectingEventArgs e)
     {
         this.SetAdapter(new ModbusRtuAdapter(this.FunctionHandlerRegistry));
-        await base.OnSerialConnecting(e).ConfigureDefaultAwait();
+        return base.OnSerialConnecting(e);
     }
 
     #region 字段
@@ -88,7 +104,7 @@ public class ModbusRtuMaster : SerialPortClientBase, IModbusRtuMaster
     #endregion 字段
 
     /// <inheritdoc/>
-    protected override async Task OnSerialReceived(ReceivedDataEventArgs e)
+    protected override Task OnSerialReceived(ReceivedDataEventArgs e)
     {
         if (e.RequestInfo is ModbusRtuResponse response)
         {
@@ -98,7 +114,7 @@ public class ModbusRtuMaster : SerialPortClientBase, IModbusRtuMaster
                 this.m_waitDataAsync?.TrySetResult(response);
             }
         }
-        await base.OnSerialReceived(e).ConfigureDefaultAwait();
+        return base.OnSerialReceived(e);
     }
 
     /// <summary>

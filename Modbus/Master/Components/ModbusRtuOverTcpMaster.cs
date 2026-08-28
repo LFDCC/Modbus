@@ -31,6 +31,16 @@ public class ModbusRtuOverTcpMaster : TcpClientBase, IModbusRtuOverTcpMaster
     /// </summary>
     public ModbusFunctionHandlerRegistry FunctionHandlerRegistry { get; } = ModbusFunctionHandlerRegistry.Default;
 
+    /// <summary>
+    /// 当接收到响应后触发（无论响应成功与否）。事件参数携带本次请求与响应的完整帧字节（含CRC校验）。请求超时或取消时不触发
+    /// </summary>
+    public event EventHandler<RawMessageEventArgs> RawMessageReceived;
+
+    private void RaiseRawMessageReceived(ReadOnlyMemory<byte> requestMemory, ReadOnlyMemory<byte> responseMemory)
+    {
+        this.RawMessageReceived?.Invoke(this, new RawMessageEventArgs(requestMemory, responseMemory));
+    }
+
     /// <inheritdoc/>
     public async Task<IModbusResponse> SendModbusRequestAsync(IModbusRequest request, CancellationToken cancellationToken)
     {
@@ -40,11 +50,27 @@ public class ModbusRtuOverTcpMaster : TcpClientBase, IModbusRtuOverTcpMaster
         {
             var modbusRequest = new ModbusRtuRequest(request, this.FunctionHandlerRegistry);
 
-            await this.ProtectedSendAsync(modbusRequest, cancellationToken).ConfigureDefaultAwait();
+            var userRequest = request as ModbusRequest;
+            var byteBlock = new ValueByteBlock(modbusRequest.MaxLength);
+            try
+            {
+                modbusRequest.Build(ref byteBlock);
+                if (userRequest != null)
+                {
+                    userRequest.RequestMemory = byteBlock.Memory.ToArray();
+                }
+
+                await this.ProtectedSendAsync(byteBlock.Memory, cancellationToken).ConfigureDefaultAwait();
+            }
+            finally
+            {
+                byteBlock.Dispose();
+            }
 
             this.m_waitDataAsync = new TaskCompletionSource<ModbusRtuResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
             var response = await this.m_waitDataAsync.Task.WithCancellation(cancellationToken).ConfigureDefaultAwait();
             response.Request = request;
+            this.RaiseRawMessageReceived(request.RequestMemory, response.ResponseMemory);
             TouchSocketModbusThrowHelper.ThrowIfNotSuccess(response.ErrorCode);
             return response;
         }
@@ -76,7 +102,7 @@ public class ModbusRtuOverTcpMaster : TcpClientBase, IModbusRtuOverTcpMaster
             this.m_waitDataAsync.TrySetResult(response);
         }
 
-        return EasyTask.CompletedTask;
+        return base.OnTcpReceived(e);
     }
 
     /// <inheritdoc/>

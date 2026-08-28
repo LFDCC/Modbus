@@ -62,6 +62,8 @@ public class ModbusRequest : IModbusReadWriteRequest
     /// <inheritdoc/>
     public ReadOnlyMemory<byte> Data { get; set; }
 
+    /// <inheritdoc/>
+    public ReadOnlyMemory<byte> RequestMemory { get; set; }
 
     /// <inheritdoc/>
     public FunctionCode FunctionCode { get; set; }

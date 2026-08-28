@@ -34,6 +34,16 @@ public class ModbusUdpMaster : UdpSessionBase, IModbusUdpMaster
     /// </summary>
     public ModbusFunctionHandlerRegistry FunctionHandlerRegistry { get; } = ModbusFunctionHandlerRegistry.Default;
 
+    /// <summary>
+    /// 当接收到响应后触发（无论响应成功与否）。事件参数携带本次请求与响应的完整帧字节（含MBAP头）。请求超时或取消时不触发
+    /// </summary>
+    public event EventHandler<RawMessageEventArgs> RawMessageReceived;
+
+    private void RaiseRawMessageReceived(ReadOnlyMemory<byte> requestMemory, ReadOnlyMemory<byte> responseMemory)
+    {
+        this.RawMessageReceived?.Invoke(this, new RawMessageEventArgs(requestMemory, responseMemory));
+    }
+
     /// <inheritdoc/>
     public async Task<IModbusResponse> SendModbusRequestAsync(IModbusRequest request, CancellationToken cancellationToken)
     {
@@ -42,13 +52,29 @@ public class ModbusUdpMaster : UdpSessionBase, IModbusUdpMaster
         {
             var modbusTcpRequest = new ModbusTcpRequest((ushort)sign, request, this.FunctionHandlerRegistry);
 
-            await this.ProtectedSendAsync(modbusTcpRequest, cancellationToken).ConfigureDefaultAwait();
+            var userRequest = request as ModbusRequest;
+            var byteBlock = new ValueByteBlock(modbusTcpRequest.MaxLength);
+            try
+            {
+                modbusTcpRequest.Build(ref byteBlock);
+                if (userRequest != null)
+                {
+                    userRequest.RequestMemory = byteBlock.Memory.ToArray();
+                }
+
+                await this.ProtectedSendAsync(byteBlock.Memory, cancellationToken).ConfigureDefaultAwait();
+            }
+            finally
+            {
+                byteBlock.Dispose();
+            }
 
             var waitDataStatus = await waitData.WaitAsync(cancellationToken).ConfigureDefaultAwait();
             waitDataStatus.ThrowIfNotRunning();
 
             var response = waitData.CompletedData;
             response.Request = request;
+            this.RaiseRawMessageReceived(request.RequestMemory, response.ResponseMemory);
             TouchSocketModbusThrowHelper.ThrowIfNotSuccess(response.ErrorCode);
             return response;
         }
@@ -66,12 +92,12 @@ public class ModbusUdpMaster : UdpSessionBase, IModbusUdpMaster
     }
 
     /// <inheritdoc/>
-    protected override async Task OnUdpReceived(UdpReceivedDataEventArgs e)
+    protected override Task OnUdpReceived(UdpReceivedDataEventArgs e)
     {
         if (e.RequestInfo is ModbusTcpResponse response)
         {
             this.m_waitHandlePool.Set(response);
         }
-        await base.OnUdpReceived(e).ConfigureDefaultAwait();
+        return base.OnUdpReceived(e);
     }
 }

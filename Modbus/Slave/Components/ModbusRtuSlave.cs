@@ -26,12 +26,11 @@ namespace Modbus
             return this.SerialPortConnectAsync(cancellationToken);
         }
 
-        protected override async Task OnSerialConnecting(ConnectingEventArgs e)
+        protected override Task OnSerialConnecting(ConnectingEventArgs e)
         {
             ModbusRtuSlave modbusRtuSlave = this;
             modbusRtuSlave.SetAdapter((SingleStreamDataHandlingAdapter)new ModbusRtuAdapterForSlave());
-            // ISSUE: reference to a compiler-generated method
-            await base.OnSerialConnecting(e).ConfigureDefaultAwait();
+            return base.OnSerialConnecting(e);
         }
 
         internal Task InternalSendAsync(ModbusRtuResponseForSlave modbusRtuResponse)

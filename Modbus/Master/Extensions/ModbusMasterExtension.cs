@@ -67,6 +67,32 @@ public static class ModbusMasterExtension
     }
 
     /// <summary>
+    /// 异步从指定站点读取线圈（FC1），返回完整响应对象，默认超时时间为1000ms。
+    /// </summary>
+    /// <param name="master">通讯客户端</param>
+    /// <param name="slaveId">站点号</param>
+    /// <param name="startingAddress">起始位置（从0开始）</param>
+    /// <param name="quantity">读取数量</param>
+    /// <returns>响应值，可通过<see cref="IModbusResponse.Data"/>解析bool值，通过<see cref="IModbusResponse.ResponseMemory"/>及<see cref="IModbusRequest.RequestMemory"/>获取报文</returns>
+    public static Task<IModbusResponse> ReadCoilsResponseAsync(this IModbusMaster master, byte slaveId, ushort startingAddress, ushort quantity)
+    {
+        return master.ReadCoilsResponseAsync(slaveId, startingAddress, quantity, 1000, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// 异步从指定站点读离散输入状态（FC2），返回完整响应对象，默认超时时间为1000ms。
+    /// </summary>
+    /// <param name="master">通讯客户端</param>
+    /// <param name="slaveId">站点号</param>
+    /// <param name="startingAddress">起始位置（从0开始）</param>
+    /// <param name="quantity">读取数量</param>
+    /// <returns>响应值，可通过<see cref="IModbusResponse.Data"/>解析bool值，通过<see cref="IModbusResponse.ResponseMemory"/>及<see cref="IModbusRequest.RequestMemory"/>获取报文</returns>
+    public static Task<IModbusResponse> ReadDiscreteInputsResponseAsync(this IModbusMaster master, byte slaveId, ushort startingAddress, ushort quantity)
+    {
+        return master.ReadDiscreteInputsResponseAsync(slaveId, startingAddress, quantity, 1000, CancellationToken.None);
+    }
+
+    /// <summary>
     /// 异步从指定站点读保持寄存器（FC3），默认超时时间为1000ms。
     /// </summary>
     /// <param name="master">通讯客户端</param>
@@ -196,6 +222,40 @@ public static class ModbusMasterExtension
         var response = await master.SendModbusRequestAsync(request, millisecondsTimeout, cancellationToken).ConfigureDefaultAwait();
 
         return TouchSocketBitConverter.Default.ToValues<bool>(response.Data.Span).Slice(0, quantity);
+    }
+
+    /// <summary>
+    /// 异步从指定站点读取线圈（FC1），返回完整响应对象。
+    /// </summary>
+    /// <param name="master">通讯客户端</param>
+    /// <param name="slaveId">站点号</param>
+    /// <param name="startingAddress">起始位置（从0开始）</param>
+    /// <param name="quantity">读取数量</param>
+    /// <param name="millisecondsTimeout">超时时间，单位（ms）</param>
+    /// <param name="cancellationToken">可取消令箭</param>
+    /// <returns>响应值，可通过<see cref="IModbusResponse.Data"/>解析bool值，通过<see cref="IModbusResponse.ResponseMemory"/>及<see cref="IModbusRequest.RequestMemory"/>获取报文</returns>
+    public static async Task<IModbusResponse> ReadCoilsResponseAsync(this IModbusMaster master, byte slaveId, ushort startingAddress, ushort quantity, int millisecondsTimeout, CancellationToken cancellationToken)
+    {
+        var request = new ModbusRequest(slaveId, FunctionCode.ReadCoils, startingAddress, quantity);
+
+        return await master.SendModbusRequestAsync(request, millisecondsTimeout, cancellationToken).ConfigureDefaultAwait();
+    }
+
+    /// <summary>
+    /// 异步从指定站点读离散输入状态（FC2），返回完整响应对象。
+    /// </summary>
+    /// <param name="master">通讯客户端</param>
+    /// <param name="slaveId">站点号</param>
+    /// <param name="startingAddress">起始位置（从0开始）</param>
+    /// <param name="quantity">读取数量</param>
+    /// <param name="millisecondsTimeout">超时时间，单位（ms）</param>
+    /// <param name="cancellationToken">可取消令箭</param>
+    /// <returns>响应值，可通过<see cref="IModbusResponse.Data"/>解析bool值，通过<see cref="IModbusResponse.ResponseMemory"/>及<see cref="IModbusRequest.RequestMemory"/>获取报文</returns>
+    public static async Task<IModbusResponse> ReadDiscreteInputsResponseAsync(this IModbusMaster master, byte slaveId, ushort startingAddress, ushort quantity, int millisecondsTimeout, CancellationToken cancellationToken)
+    {
+        var request = new ModbusRequest(slaveId, FunctionCode.ReadDiscreteInputs, startingAddress, quantity);
+
+        return await master.SendModbusRequestAsync(request, millisecondsTimeout, cancellationToken).ConfigureDefaultAwait();
     }
 
     /// <summary>
@@ -394,23 +454,19 @@ public static class ModbusMasterExtension
             return await master.SendModbusRequestAsync(request, cancellationToken).ConfigureDefaultAwait();
         }
 
-        using (var timeoutCts = new CancellationTokenSource(millisecondsTimeout))
+        using var timeoutCts = new CancellationTokenSource(millisecondsTimeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+        try
         {
-            using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token))
+            return await master.SendModbusRequestAsync(request, linkedCts.Token).ConfigureDefaultAwait();
+        }
+        catch (OperationCanceledException)
+        {
+            if (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
-                try
-                {
-                    return await master.SendModbusRequestAsync(request, linkedCts.Token).ConfigureDefaultAwait();
-                }
-                catch (OperationCanceledException)
-                {
-                    if (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-                    {
-                        throw new TimeoutException("The operation has timed out.");
-                    }
-                    throw;
-                }
+                throw new TimeoutException("The operation has timed out.");
             }
+            throw;
         }
     }
     #endregion

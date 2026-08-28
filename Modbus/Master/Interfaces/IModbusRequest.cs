@@ -41,4 +41,9 @@ public interface IModbusRequest
     /// 功能码
     /// </summary>
     FunctionCode FunctionCode { get; }
+
+    /// <summary>
+    /// 请求的完整报文（TCP含MBAP头，RTU含CRC校验）。调用主站发送接口后，在报文构建完成、写入网络之前即被赋值；从未提交发送的请求此值为空。
+    /// </summary>
+    ReadOnlyMemory<byte> RequestMemory { get; }
 }
