@@ -43,6 +43,12 @@ internal sealed class ReadWriteMultipleRegistersHandler : IModbusFunctionHandler
     /// <inheritdoc/>
     public ModbusResponseData ParseResponsePdu(ReadOnlySpan<byte> pduBody)
     {
-        return new ModbusResponseData(pduBody.Slice(1).ToArray());
+        // 与读类处理器一致：PDU体为byteCount(1) + Data(N)
+        if (pduBody.Length < 1 || pduBody[0] > pduBody.Length - 1)
+        {
+            throw new ModbusResponseException(ModbusErrorCode.ResponsePduInvalid);
+        }
+
+        return new ModbusResponseData(pduBody.Slice(1, pduBody[0]).ToArray());
     }
 }

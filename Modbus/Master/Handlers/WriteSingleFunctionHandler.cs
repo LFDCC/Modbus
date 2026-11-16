@@ -41,6 +41,12 @@ internal sealed class WriteSingleFunctionHandler : IModbusFunctionHandler
     /// <inheritdoc/>
     public ModbusResponseData ParseResponsePdu(ReadOnlySpan<byte> pduBody)
     {
+        // 写单线圈/单寄存器的响应PDU固定为：起始地址(2) + 写入值(2)
+        if (pduBody.Length < 4)
+        {
+            throw new ModbusResponseException(ModbusErrorCode.ResponsePduInvalid);
+        }
+
         var startingAddress = TouchSocketBitConverter.BigEndian.To<ushort>(pduBody);
         return new ModbusResponseData(pduBody.Slice(2).ToArray(), startingAddress, 0);
     }

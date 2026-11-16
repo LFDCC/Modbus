@@ -78,7 +78,26 @@ internal static class ModbusTcpResponseParser
             return FilterResult.GoOn;
         }
 
-        var responseData = handler.ParseResponsePdu(body);
+        ModbusResponseData responseData;
+        try
+        {
+            responseData = handler.ParseResponsePdu(body);
+        }
+        catch (Exception ex)
+        {
+            // 畸形PDU只作废"这一条响应"：以错误码完成等待者，让调用方在自己的请求线程上收到协议异常。
+            // 若任由解析异常冒到接收循环，TouchSocket会关闭整条连接——一帧坏数据会拖垮该连接上的所有从站。
+            request = new ModbusTcpResponse(
+                transactionId,
+                protocolId,
+                slaveId,
+                functionCode,
+                ex is ModbusResponseException responseException ? responseException.ErrorCode : ModbusErrorCode.ResponsePduInvalid,
+                responseMemory);
+            reader.Advance(bodyLength);
+            return FilterResult.Success;
+        }
+
         request = new ModbusTcpResponse(transactionId, protocolId, slaveId, functionCode, ModbusErrorCode.Success, responseMemory)
         {
             Data = responseData.Data,

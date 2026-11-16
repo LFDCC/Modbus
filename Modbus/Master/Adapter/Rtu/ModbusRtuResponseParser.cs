@@ -84,7 +84,23 @@ internal static class ModbusRtuResponseParser
             var newCrc = TouchSocketModbusUtility.ToModbusCrcValue(reader.TotalSequence.Slice(pos, reader.BytesRead - pos));
             var crc = ReaderExtension.ReadValue<TReader, ushort>(ref reader, EndianType.Big);
 
-            var responseData = handler.ParseResponsePdu(pduBodyBuffer.AsSpan(0, pduBodyLength));
+            ModbusResponseData responseData;
+            try
+            {
+                responseData = handler.ParseResponsePdu(pduBodyBuffer.AsSpan(0, pduBodyLength));
+            }
+            catch (Exception ex)
+            {
+                // 与TCP侧一致：畸形PDU以错误码完成等待者，不让解析异常冒到接收层导致断链
+                request = new ModbusRtuResponse()
+                {
+                    SlaveId = slaveId,
+                    FunctionCode = functionCode,
+                    ErrorCode = ex is ModbusResponseException responseException ? responseException.ErrorCode : ModbusErrorCode.ResponsePduInvalid,
+                    ResponseMemory = reader.TotalSequence.Slice(pos, reader.BytesRead - pos).ToArray()
+                };
+                return FilterResult.Success;
+            }
 
             request = new ModbusRtuResponse()
             {

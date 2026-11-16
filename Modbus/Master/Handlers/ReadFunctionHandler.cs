@@ -41,6 +41,13 @@ internal sealed class ReadFunctionHandler : IModbusFunctionHandler
     /// <inheritdoc/>
     public ModbusResponseData ParseResponsePdu(ReadOnlySpan<byte> pduBody)
     {
-        return new ModbusResponseData(pduBody.Slice(1).ToArray());
+        // PDU体：byteCount(1) + Data(N)。至少要有1字节的byteCount，且声明的长度不得超过实际剩余数据。
+        if (pduBody.Length < 1 || pduBody[0] > pduBody.Length - 1)
+        {
+            throw new ModbusResponseException(ModbusErrorCode.ResponsePduInvalid);
+        }
+
+        // 按byteCount截断，丢弃尾部多余字节（截断/粘连时会出现）
+        return new ModbusResponseData(pduBody.Slice(1, pduBody[0]).ToArray());
     }
 }

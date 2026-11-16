@@ -43,6 +43,12 @@ internal sealed class WriteMultipleFunctionHandler : IModbusFunctionHandler
     /// <inheritdoc/>
     public ModbusResponseData ParseResponsePdu(ReadOnlySpan<byte> pduBody)
     {
+        // 写多线圈/多寄存器的响应PDU固定为：起始地址(2) + 写入数量(2)
+        if (pduBody.Length < 4)
+        {
+            throw new ModbusResponseException(ModbusErrorCode.ResponsePduInvalid);
+        }
+
         var startingAddress = TouchSocketBitConverter.BigEndian.To<ushort>(pduBody);
         var quantity = TouchSocketBitConverter.BigEndian.To<ushort>(pduBody.Slice(2));
         return new ModbusResponseData(ReadOnlyMemory<byte>.Empty, startingAddress, quantity);

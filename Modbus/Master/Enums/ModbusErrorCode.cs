@@ -94,4 +94,11 @@ public enum ModbusErrorCode : byte
     /// </summary>
     [Description("在接收数据时，内存中检测到CRC校验错误。")]
     ResponseMemoryVerificationError = 99,
+
+    /// <summary>
+    /// 响应PDU结构非法：长度不足，或声明的字节数大于实际携带的数据。
+    /// <para>TouchSocket自定义规定错误码，仅用于主站本地判定，不会出现在总线报文上。</para>
+    /// </summary>
+    [Description("响应PDU结构非法")]
+    ResponsePduInvalid = 98,
 }
