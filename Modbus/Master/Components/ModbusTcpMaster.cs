@@ -18,14 +18,32 @@ namespace Modbus;
 /// </summary>
 public class ModbusTcpMaster : TcpClientBase, IModbusTcpMaster
 {
-    private readonly SemaphoreSlim m_semaphoreSlim = new SemaphoreSlim(10);
+    private readonly SemaphoreSlim m_semaphoreSlim;
     private readonly WaitHandlePool<ModbusTcpResponse> m_waitHandlePool;
+
+    /// <summary>
+    /// 基于Tcp协议的Modbus客户端（最多允许10个并发在途请求）
+    /// </summary>
+    public ModbusTcpMaster() : this(10)
+    {
+    }
 
     /// <summary>
     /// 基于Tcp协议的Modbus客户端
     /// </summary>
-    public ModbusTcpMaster()
+    /// <param name="maxConcurrency">
+    /// 最大并发在途请求数。Modbus是严格的请求-响应协议，多数从站与串口服务器网关只能承载1个在途请求，
+    /// 因此并发数建议设为1，由调用方自行串行化。
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxConcurrency"/>小于1。</exception>
+    public ModbusTcpMaster(int maxConcurrency)
     {
+        if (maxConcurrency < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxConcurrency));
+        }
+
+        this.m_semaphoreSlim = new SemaphoreSlim(maxConcurrency, maxConcurrency);
         this.Protocol = TouchSocketModbusUtility.ModbusTcp;
         this.m_waitHandlePool = new WaitHandlePool<ModbusTcpResponse>(0, ushort.MaxValue);
     }
@@ -64,43 +82,49 @@ public class ModbusTcpMaster : TcpClientBase, IModbusTcpMaster
     public async Task<IModbusResponse> SendModbusRequestAsync(IModbusRequest request, CancellationToken cancellationToken)
     {
         await this.m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureDefaultAwait();
-        var waitData = this.m_waitHandlePool.GetWaitDataAsync(out var sign);
         try
         {
-            var modbusTcpRequest = new ModbusTcpRequest((ushort)sign, request, this.FunctionHandlerRegistry);
-
-            var userRequest = request as ModbusRequest;
-            var byteBlock = new ValueByteBlock(modbusTcpRequest.MaxLength);
+            var waitData = this.m_waitHandlePool.GetWaitDataAsync(out var sign);
             try
             {
-                modbusTcpRequest.Build(ref byteBlock);
-                if (userRequest != null)
+                var modbusTcpRequest = new ModbusTcpRequest((ushort)sign, request, this.FunctionHandlerRegistry);
+
+                var userRequest = request as ModbusRequest;
+                var byteBlock = new ValueByteBlock(modbusTcpRequest.MaxLength);
+                try
                 {
-                    userRequest.RequestMemory = byteBlock.Memory.ToArray();
+                    modbusTcpRequest.Build(ref byteBlock);
+                    if (userRequest != null)
+                    {
+                        userRequest.RequestMemory = byteBlock.Memory.ToArray();
+                    }
+                    await this.ProtectedSendAsync(byteBlock.Memory, cancellationToken).ConfigureDefaultAwait();
                 }
-                await this.ProtectedSendAsync(byteBlock.Memory, cancellationToken).ConfigureDefaultAwait();
+                finally
+                {
+                    byteBlock.Dispose();
+                }
+
+                var waitDataStatus = await waitData.WaitAsync(cancellationToken).ConfigureDefaultAwait();
+                waitDataStatus.ThrowIfNotRunning();
+
+                var response = waitData.CompletedData;
+                response.Request = request;
+                this.RaiseRawMessageReceived(request.RequestMemory, response.ResponseMemory);
+                TouchSocketModbusThrowHelper.ThrowIfNotSuccess(response.ErrorCode);
+                if (this.StrictResponseMatching)
+                {
+                    ModbusResponseMatcher.EnsureMatched(request, response);
+                }
+                return response;
             }
             finally
             {
-                byteBlock.Dispose();
+                waitData.Dispose();
             }
-
-            var waitDataStatus = await waitData.WaitAsync(cancellationToken).ConfigureDefaultAwait();
-            waitDataStatus.ThrowIfNotRunning();
-
-            var response = waitData.CompletedData;
-            response.Request = request;
-            this.RaiseRawMessageReceived(request.RequestMemory, response.ResponseMemory);
-            TouchSocketModbusThrowHelper.ThrowIfNotSuccess(response.ErrorCode);
-            if (this.StrictResponseMatching)
-            {
-                ModbusResponseMatcher.EnsureMatched(request, response);
-            }
-            return response;
         }
         finally
         {
-            waitData.Dispose();
             this.m_semaphoreSlim.Release();
         }
     }

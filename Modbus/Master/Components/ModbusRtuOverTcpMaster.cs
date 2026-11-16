@@ -57,6 +57,9 @@ public class ModbusRtuOverTcpMaster : TcpClientBase, IModbusRtuOverTcpMaster
 
         try
         {
+            // 必须在发送前创建等待源：否则响应可能在字段赋值之前到达，导致丢响应或空引用
+            this.m_waitDataAsync = new TaskCompletionSource<ModbusRtuResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+
             var modbusRequest = new ModbusRtuRequest(request, this.FunctionHandlerRegistry);
 
             var userRequest = request as ModbusRequest;
@@ -76,7 +79,6 @@ public class ModbusRtuOverTcpMaster : TcpClientBase, IModbusRtuOverTcpMaster
                 byteBlock.Dispose();
             }
 
-            this.m_waitDataAsync = new TaskCompletionSource<ModbusRtuResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
             var response = await this.m_waitDataAsync.Task.WithCancellation(cancellationToken).ConfigureDefaultAwait();
             response.Request = request;
             this.RaiseRawMessageReceived(request.RequestMemory, response.ResponseMemory);
@@ -112,7 +114,7 @@ public class ModbusRtuOverTcpMaster : TcpClientBase, IModbusRtuOverTcpMaster
     {
         if (e.RequestInfo is ModbusRtuResponse response)
         {
-            this.m_waitDataAsync.TrySetResult(response);
+            this.m_waitDataAsync?.TrySetResult(response);
         }
 
         return base.OnTcpReceived(e);

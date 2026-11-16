@@ -14,6 +14,7 @@
 - 从站以「插件」形式挂在 `ModbusTcpSlave` 等宿主上，一个宿主可挂多个站点（`ModbusSlavePoint`），按 `SlaveId` 派发。
 - 数据区 `ModbusDataLocater` 用 `BooleanDataPartition` / `ShortDataPartition` 分块管理线圈/离散输入/保持寄存器/输入寄存器。
 - 内置安全的字节序转换扩展（`SpanMemoryExtension` / `ByteConverterExtension`），基于 BCL `BinaryPrimitives`
+- 严格校验响应配对（从站号 + 功能码），畸形帧转为协议异常而非断开连接；主站并发上限可配置。
 
 ## 架构
 
@@ -27,6 +28,7 @@ Modbus/
 │   ├── ModbusRtuOverTcpMaster.cs / ModbusRtuOverUdpMaster.cs
 │   ├── Interfaces/IModbusMaster.cs   主站契约（SendModbusRequestAsync）
 │   ├── Extensions/ModbusMasterExtension.cs   读/写/超时扩展方法
+│   ├── Common/ModbusResponseMatcher.cs   响应与请求的从站号/功能码配对校验
 │   └── Handlers/                功能码处理管线（ModbusFunctionHandlerRegistry）
 ├── Slave/                   从站（服务端）
 │   ├── ModbusTcpSlave.cs        TCP 从站（TcpServiceBase<ModbusTcpSlaveSessionClient>）
@@ -244,6 +246,46 @@ var r2 = await master.ReadHoldingRegistersAsync(1, 0, 10, 0, cts.Token);
 ```
 
 超时 → `TimeoutException`；令牌取消 → `OperationCanceledException`。**不会关闭底层 socket**：超时/取消只让 `await` 抛异常，连接保持打开、可继续复用；要断连需自行 `CloseAsync` 或 `Dispose`。超时后迟到的响应因事务槽已清理而丢弃，不会串到后续请求。
+
+## 响应校验与并发
+
+### 严格配对校验（默认开启）
+
+一条 TCP 连接挂多台从站（或网关会改写单元标识符）时，仅按事务号配对会把**别的从站数据**静默交给调用方。
+主站收到响应后会在请求线程上校验 `SlaveId` 与 `FunctionCode`，不一致即抛 `ModbusResponseException`：
+
+| 错误码 | 含义 |
+|---|---|
+| `ModbusErrorCode.SlaveIdMismatch` (97) | 响应的从站号与请求不一致 |
+| `ModbusErrorCode.FunctionCodeMismatch` (96) | 响应的功能码与请求不一致 |
+| `ModbusErrorCode.ResponsePduInvalid` (98) | 响应 PDU 结构非法（长度不足 / 声明字节数大于实际数据） |
+
+这两个码是主站本地判定，**不会出现在总线报文上**。异常只作废当次请求，连接保持可用。
+
+若现场网关确实会改写从站号，可显式退回旧行为：
+
+```csharp
+var master = new ModbusTcpMaster();
+master.StrictResponseMatching = false;   // 只按事务号配对，是否校验由调用方自行负责
+```
+
+### 畸形帧不会断链
+
+响应 PDU 先做边界校验：读类（FC01/02/03/04、FC23）要求 `byteCount` 不超过实际剩余数据，并按 `byteCount` **截断尾部多余字节**；
+写类（FC05/06/15/16）要求 PDU 至少 4 字节。任一不满足都转为 `ResponsePduInvalid` 异常交付给调用方，
+**不会**让解析异常冒到 TouchSocket 接收循环（那会关闭整条连接，连带该连接上所有从站一起掉线）。
+
+### 并发上限（默认 10，可配置）
+
+Modbus 是严格的请求-响应协议，多数从站与串口服务器网关只能承载 1 个在途请求：
+
+```csharp
+var master = new ModbusTcpMaster(maxConcurrency: 1);   // 建议：由调用方串行化
+// ModbusUdpMaster 同样支持该参数
+```
+
+`maxConcurrency` 必须 ≥ 1，默认 `10`（保持 1.x 兼容）。排队中的请求受自身超时/取消令牌约束，超时后不会继续占用许可。
+RtuOverTcp / RtuOverUdp / 串口 Rtu 主站固定串行（在途请求恒为 1），无需配置。
 
 ## 从站配置
 

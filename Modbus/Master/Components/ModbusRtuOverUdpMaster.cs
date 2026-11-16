@@ -71,6 +71,9 @@ public class ModbusRtuOverUdpMaster : UdpSessionBase, IModbusRtuOverUdpMaster
 
         try
         {
+            // 必须在发送前创建等待源：否则响应可能在字段赋值之前到达，导致丢响应或空引用
+            this.m_waitDataAsync = new TaskCompletionSource<ModbusRtuResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+
             var modbusTcpRequest = new ModbusRtuRequest(request, this.FunctionHandlerRegistry);
 
             var userRequest = request as ModbusRequest;
@@ -89,8 +92,6 @@ public class ModbusRtuOverUdpMaster : UdpSessionBase, IModbusRtuOverUdpMaster
             {
                 byteBlock.Dispose();
             }
-
-            this.m_waitDataAsync = new TaskCompletionSource<ModbusRtuResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             var response = await this.m_waitDataAsync.Task.WithCancellation(cancellationToken).ConfigureDefaultAwait();
             response.Request = request;
