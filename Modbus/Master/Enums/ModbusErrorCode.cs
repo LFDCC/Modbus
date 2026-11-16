@@ -101,4 +101,18 @@ public enum ModbusErrorCode : byte
     /// </summary>
     [Description("响应PDU结构非法")]
     ResponsePduInvalid = 98,
+
+    /// <summary>
+    /// 响应的从站号与请求的从站号不一致。
+    /// <para>TouchSocket自定义规定错误码，仅用于主站本地判定，不会出现在总线报文上。</para>
+    /// </summary>
+    [Description("响应的从站号与请求不一致")]
+    SlaveIdMismatch = 97,
+
+    /// <summary>
+    /// 响应的功能码与请求的功能码不一致。
+    /// <para>TouchSocket自定义规定错误码，仅用于主站本地判定，不会出现在总线报文上。</para>
+    /// </summary>
+    [Description("响应的功能码与请求不一致")]
+    FunctionCodeMismatch = 96,
 }

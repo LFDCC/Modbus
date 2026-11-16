@@ -30,6 +30,14 @@ public class ModbusUdpMaster : UdpSessionBase, IModbusUdpMaster
     }
 
     /// <summary>
+    /// 获取或设置是否严格校验响应的从站号与功能码必须与请求一致，默认<see langword="true"/>。
+    /// <para>
+    /// 关闭后恢复旧行为（只按事务号配对，不校验从站号/功能码），仅建议在网关会改写从站号等特殊场景下使用。
+    /// </para>
+    /// </summary>
+    public bool StrictResponseMatching { get; set; } = true;
+
+    /// <summary>
     /// 获取或设置功能码处理器注册表，默认使用<see cref="ModbusFunctionHandlerRegistry.Default"/>
     /// </summary>
     public ModbusFunctionHandlerRegistry FunctionHandlerRegistry { get; } = ModbusFunctionHandlerRegistry.Default;
@@ -77,6 +85,10 @@ public class ModbusUdpMaster : UdpSessionBase, IModbusUdpMaster
             response.Request = request;
             this.RaiseRawMessageReceived(request.RequestMemory, response.ResponseMemory);
             TouchSocketModbusThrowHelper.ThrowIfNotSuccess(response.ErrorCode);
+            if (this.StrictResponseMatching)
+            {
+                ModbusResponseMatcher.EnsureMatched(request, response);
+            }
             return response;
         }
         finally

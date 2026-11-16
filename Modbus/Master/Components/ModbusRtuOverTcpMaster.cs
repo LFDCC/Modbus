@@ -32,6 +32,14 @@ public class ModbusRtuOverTcpMaster : TcpClientBase, IModbusRtuOverTcpMaster
     public ModbusFunctionHandlerRegistry FunctionHandlerRegistry { get; } = ModbusFunctionHandlerRegistry.Default;
 
     /// <summary>
+    /// 获取或设置是否严格校验响应的从站号与功能码必须与请求一致，默认<see langword="true"/>。
+    /// <para>
+    /// Rtu帧没有事务号，若不校验则上一台从站的迟到帧会完成下一次请求，关闭后即恢复该旧行为。
+    /// </para>
+    /// </summary>
+    public bool StrictResponseMatching { get; set; } = true;
+
+    /// <summary>
     /// 当接收到响应后触发（无论响应成功与否），请求与响应报文配对后延迟至请求完成时一次性交付（与RequestMemory/ResponseMemory属性同视角）。事件参数携带本次请求与响应的完整帧字节（含CRC校验），为独立副本。请求超时或取消时不触发
     /// <para>若需实时拦截请求/响应报文（发送与接收时即刻回调，需自行配对），请使用TouchSocket插件（如AddTcpSendingPlugin/AddTcpReceivedPlugin）</para>
     /// </summary>
@@ -73,6 +81,10 @@ public class ModbusRtuOverTcpMaster : TcpClientBase, IModbusRtuOverTcpMaster
             response.Request = request;
             this.RaiseRawMessageReceived(request.RequestMemory, response.ResponseMemory);
             TouchSocketModbusThrowHelper.ThrowIfNotSuccess(response.ErrorCode);
+            if (this.StrictResponseMatching)
+            {
+                ModbusResponseMatcher.EnsureMatched(request, response);
+            }
             return response;
         }
         finally
