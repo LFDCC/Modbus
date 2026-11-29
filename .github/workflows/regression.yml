@@ -1,0 +1,40 @@
+name: Regression
+
+# 自动化全流程回归：
+#   - 四种进程内可测传输（Tcp / Udp / RtuOverTcp / RtuOverUdp）跑完 9 个功能码
+#   - RTU 配对回归：超时后的迟到帧、总线杂帧、空闲期帧
+#   - 并发回归：TCP 多线程读写不串数据，RTU 并发调用保持单在途
+#
+# 串口传输需要真实/虚拟串口对，不在 CI 覆盖范围内。
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  regression:
+    name: 全流程回归测试
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            6.0.x
+            8.0.x
+
+      - name: Restore
+        run: dotnet restore tests/Modbus.Tests/Modbus.Tests.csproj
+
+      - name: Build
+        run: dotnet build tests/Modbus.Tests/Modbus.Tests.csproj -c Release --no-restore
+
+      - name: Test
+        run: dotnet test tests/Modbus.Tests/Modbus.Tests.csproj -c Release --no-build --logger "console;verbosity=normal"
