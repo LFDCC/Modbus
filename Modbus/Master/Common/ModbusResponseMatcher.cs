@@ -22,6 +22,18 @@ namespace Modbus;
 internal static class ModbusResponseMatcher
 {
     /// <summary>
+    /// 判断响应的从站号与功能码是否与请求一致（不抛异常）。
+    /// </summary>
+    /// <param name="request">发起本次请求的请求对象。</param>
+    /// <param name="response">收到的响应对象。</param>
+    /// <returns>一致时返回<see langword="true"/>，否则返回<see langword="false"/>。</returns>
+    public static bool IsMatched(IModbusRequest request, IModbusResponse response)
+    {
+        return response.SlaveId == request.SlaveId
+            && response.FunctionCode == request.FunctionCode;
+    }
+
+    /// <summary>
     /// 校验响应的从站号与功能码是否与请求一致。
     /// </summary>
     /// <param name="request">发起本次请求的请求对象。</param>

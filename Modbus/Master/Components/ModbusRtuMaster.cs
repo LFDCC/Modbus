@@ -17,8 +17,6 @@ namespace Modbus;
 /// </summary>
 public class ModbusRtuMaster : SerialPortClientBase, IModbusRtuMaster
 {
-    private IModbusRequest m_modbusRequest;
-
     /// <summary>
     /// 基于串口的Modbus主站接口
     /// </summary>
@@ -56,37 +54,85 @@ public class ModbusRtuMaster : SerialPortClientBase, IModbusRtuMaster
 
         try
         {
-            this.m_modbusRequest = request;
-            var modbusRequest = new ModbusRtuRequest(request, this.FunctionHandlerRegistry);
-            var userRequest = request as ModbusRequest;
-            var byteBlock = new ValueByteBlock(modbusRequest.MaxLength);
+            await this.ResynchronizeIfDesynchronizedAsync(cancellationToken).ConfigureDefaultAwait();
+
+            // 等待源必须与本次请求绑定，并且在发送前挂上：
+            // 否则响应可能在字段赋值之前到达，被丢给一个尚不存在的等待者。
+            var pending = new ModbusRtuPendingRequest(request);
+            Volatile.Write(ref this.m_pending, pending);
+
             try
             {
-                modbusRequest.Build(ref byteBlock);
-                if (userRequest != null)
+                var modbusRequest = new ModbusRtuRequest(request, this.FunctionHandlerRegistry);
+                var userRequest = request as ModbusRequest;
+                var byteBlock = new ValueByteBlock(modbusRequest.MaxLength);
+                try
                 {
-                    userRequest.RequestMemory = byteBlock.Memory.ToArray();
+                    modbusRequest.Build(ref byteBlock);
+                    if (userRequest != null)
+                    {
+                        userRequest.RequestMemory = byteBlock.Memory.ToArray();
+                    }
+
+                    await this.ProtectedSendAsync(byteBlock.Memory, cancellationToken).ConfigureDefaultAwait();
+                }
+                finally
+                {
+                    byteBlock.Dispose();
                 }
 
-                await this.ProtectedSendAsync(byteBlock.Memory, cancellationToken).ConfigureDefaultAwait();
+                var response = await pending.Completion.Task.WithCancellation(cancellationToken).ConfigureDefaultAwait();
+
+                response.Request = request;
+                this.RaiseRawMessageReceived(request.RequestMemory, response.ResponseMemory);
+                TouchSocketModbusThrowHelper.ThrowIfNotSuccess(response.ErrorCode);
+                return response;
+            }
+            catch (OperationCanceledException)
+            {
+                // 超时/取消：从站仍可能回一帧，链路自此刻起不可信
+                Interlocked.Exchange(ref this.m_desynchronized, 1);
+                throw;
             }
             finally
             {
-                byteBlock.Dispose();
+                // 先摘除在途请求，再释放信号量：之后到达的帧一律丢弃
+                Volatile.Write(ref this.m_pending, null);
             }
-
-            this.m_waitDataAsync = new TaskCompletionSource<ModbusRtuResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var response = await this.m_waitDataAsync.Task.WithCancellation(cancellationToken).ConfigureDefaultAwait();
-
-            response.Request = request;
-            this.RaiseRawMessageReceived(request.RequestMemory, response.ResponseMemory);
-            TouchSocketModbusThrowHelper.ThrowIfNotSuccess(response.ErrorCode);
-            return response;
         }
         finally
         {
-            this.m_modbusRequest = default;
             this.m_semaphoreSlimForRequest.Release();
+        }
+    }
+
+    /// <summary>
+    /// 超时/取消后重建链路，确保迟到的响应帧不会进入下一次请求。
+    /// <para>
+    /// Rtu帧没有事务号，无法从报文上区分"上一轮的迟到帧"和"本轮的响应"，
+    /// 关闭连接（丢弃收发缓冲）是唯一可靠的做法。
+    /// </para>
+    /// </summary>
+    private async Task ResynchronizeIfDesynchronizedAsync(CancellationToken cancellationToken)
+    {
+        if (Volatile.Read(ref this.m_desynchronized) == 0)
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref this.m_desynchronized, 0);
+
+        await this.CloseAsync("modbus rtu link desynchronized", CancellationToken.None).ConfigureDefaultAwait();
+
+        try
+        {
+            await this.ConnectAsync(cancellationToken).ConfigureDefaultAwait();
+        }
+        catch
+        {
+            // 重连失败要把脏标记还回去，下一次请求继续尝试清理
+            Interlocked.Exchange(ref this.m_desynchronized, 1);
+            throw;
         }
     }
 
@@ -100,7 +146,8 @@ public class ModbusRtuMaster : SerialPortClientBase, IModbusRtuMaster
     #region 字段
 
     private readonly SemaphoreSlim m_semaphoreSlimForRequest = new SemaphoreSlim(1, 1);
-    private TaskCompletionSource<ModbusRtuResponse> m_waitDataAsync;
+    private ModbusRtuPendingRequest m_pending;
+    private int m_desynchronized;
 
     #endregion 字段
 
@@ -109,10 +156,11 @@ public class ModbusRtuMaster : SerialPortClientBase, IModbusRtuMaster
     {
         if (e.RequestInfo is ModbusRtuResponse response)
         {
-            var result = this.SetRun(this.m_modbusRequest, response);
-            if (result)
+            // 接收线程与请求线程并发：先取快照，m_pending 可能已被 finally 置空
+            var pending = Volatile.Read(ref this.m_pending);
+            if (pending != null && this.SetRun(pending.Request, response))
             {
-                this.m_waitDataAsync?.TrySetResult(response);
+                pending.Completion.TrySetResult(response);
             }
         }
         return base.OnSerialReceived(e);
@@ -126,6 +174,11 @@ public class ModbusRtuMaster : SerialPortClientBase, IModbusRtuMaster
     /// <returns>如果请求和响应匹配则返回<see langword="true"/>，否则返回<see langword="false"/></returns>
     protected virtual bool SetRun(IModbusRequest modbusRequest, IModbusResponse response)
     {
+        if (modbusRequest == null || response == null)
+        {
+            return false;
+        }
+
         if (modbusRequest.SlaveId != response.SlaveId)
         {
             return false;

@@ -35,6 +35,7 @@ public class ModbusRtuOverUdpMaster : UdpSessionBase, IModbusRtuOverUdpMaster
     /// 获取或设置是否严格校验响应的从站号与功能码必须与请求一致，默认<see langword="true"/>。
     /// <para>
     /// Rtu帧没有事务号，若不校验则上一台从站的迟到帧会完成下一次请求，关闭后即恢复该旧行为。
+    /// 开启时，不匹配的响应帧会被直接丢弃，本次请求继续等待自己的响应（直到超时）。
     /// </para>
     /// </summary>
     public bool StrictResponseMatching { get; set; } = true;
@@ -53,7 +54,7 @@ public class ModbusRtuOverUdpMaster : UdpSessionBase, IModbusRtuOverUdpMaster
     #region 字段
 
     private readonly SemaphoreSlim m_semaphoreSlimForRequest = new SemaphoreSlim(1, 1);
-    private TaskCompletionSource<ModbusRtuResponse> m_waitDataAsync;
+    private ModbusRtuPendingRequest m_pending;
 
     #endregion 字段
 
@@ -72,36 +73,45 @@ public class ModbusRtuOverUdpMaster : UdpSessionBase, IModbusRtuOverUdpMaster
         try
         {
             // 必须在发送前创建等待源：否则响应可能在字段赋值之前到达，导致丢响应或空引用
-            this.m_waitDataAsync = new TaskCompletionSource<ModbusRtuResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = new ModbusRtuPendingRequest(request);
+            Volatile.Write(ref this.m_pending, pending);
 
-            var modbusTcpRequest = new ModbusRtuRequest(request, this.FunctionHandlerRegistry);
-
-            var userRequest = request as ModbusRequest;
-            var byteBlock = new ValueByteBlock(modbusTcpRequest.MaxLength);
             try
             {
-                modbusTcpRequest.Build(ref byteBlock);
-                if (userRequest != null)
+                var modbusTcpRequest = new ModbusRtuRequest(request, this.FunctionHandlerRegistry);
+
+                var userRequest = request as ModbusRequest;
+                var byteBlock = new ValueByteBlock(modbusTcpRequest.MaxLength);
+                try
                 {
-                    userRequest.RequestMemory = byteBlock.Memory.ToArray();
+                    modbusTcpRequest.Build(ref byteBlock);
+                    if (userRequest != null)
+                    {
+                        userRequest.RequestMemory = byteBlock.Memory.ToArray();
+                    }
+
+                    await this.ProtectedSendAsync(byteBlock.Memory, cancellationToken).ConfigureDefaultAwait();
+                }
+                finally
+                {
+                    byteBlock.Dispose();
                 }
 
-                await this.ProtectedSendAsync(byteBlock.Memory, cancellationToken).ConfigureDefaultAwait();
+                var response = await pending.Completion.Task.WithCancellation(cancellationToken).ConfigureDefaultAwait();
+                response.Request = request;
+                this.RaiseRawMessageReceived(request.RequestMemory, response.ResponseMemory);
+                TouchSocketModbusThrowHelper.ThrowIfNotSuccess(response.ErrorCode);
+                if (this.StrictResponseMatching)
+                {
+                    // 接收处已按同一规则过滤，这里保留作为最后一道防线
+                    ModbusResponseMatcher.EnsureMatched(request, response);
+                }
+                return response;
             }
             finally
             {
-                byteBlock.Dispose();
+                Volatile.Write(ref this.m_pending, null);
             }
-
-            var response = await this.m_waitDataAsync.Task.WithCancellation(cancellationToken).ConfigureDefaultAwait();
-            response.Request = request;
-            this.RaiseRawMessageReceived(request.RequestMemory, response.ResponseMemory);
-            TouchSocketModbusThrowHelper.ThrowIfNotSuccess(response.ErrorCode);
-            if (this.StrictResponseMatching)
-            {
-                ModbusResponseMatcher.EnsureMatched(request, response);
-            }
-            return response;
         }
         finally
         {
@@ -114,8 +124,21 @@ public class ModbusRtuOverUdpMaster : UdpSessionBase, IModbusRtuOverUdpMaster
     {
         if (e.RequestInfo is ModbusRtuResponse response)
         {
-            this.m_waitDataAsync?.TrySetResult(response);
+            // 接收线程与请求线程并发：先取快照，m_pending 可能已被 finally 置空
+            var pending = Volatile.Read(ref this.m_pending);
+            if (pending != null && this.IsMatched(pending.Request, response))
+            {
+                pending.Completion.TrySetResult(response);
+            }
         }
         return base.OnUdpReceived(e);
+    }
+
+    /// <summary>
+    /// 判断响应是否属于当前在途请求。关闭<see cref="StrictResponseMatching"/>后任意帧都会完成请求（旧行为）。
+    /// </summary>
+    private bool IsMatched(IModbusRequest request, IModbusResponse response)
+    {
+        return !this.StrictResponseMatching || ModbusResponseMatcher.IsMatched(request, response);
     }
 }
