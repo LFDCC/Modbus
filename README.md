@@ -287,6 +287,14 @@ var master = new ModbusTcpMaster(maxConcurrency: 1);   // 建议：由调用方�
 `maxConcurrency` 必须 ≥ 1，默认 `10`（保持 1.x 兼容）。排队中的请求受自身超时/取消令牌约束，超时后不会继续占用许可。
 RtuOverTcp / RtuOverUdp / 串口 Rtu 主站固定串行（在途请求恒为 1），无需配置。
 
+### Rtu 主站的超时语义
+
+Rtu 帧没有事务号，响应只能与"当前在途的那一次请求"配对。超时/取消后，上一轮的迟到帧仍可能到达，因此：
+
+- 串口 Rtu 与 RtuOverTcp 会在**下一次请求前先断开重连**，丢弃旧连接上的迟到帧；
+- RtuOverUdp 没有连接可关闭，只能丢弃"无在途请求"时到达的报文；同站号 + 同功能码的迟到数据仍需应用层去重；
+- 开启 `StrictResponseMatching`（默认）时，站号或功能码不匹配的帧会被**丢弃**，本次请求继续等待自己的响应（直到超时），而不会直接终止请求。
+
 ## 从站配置
 
 ### 站点注册（AddModbusSlavePoint）
